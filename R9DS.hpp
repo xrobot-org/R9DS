@@ -9,6 +9,7 @@ depends: []
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +17,7 @@ depends: []
 
 #include "libxr_def.hpp"
 #include "logger.hpp"
+#include "make_sync.hpp"
 #include "message.hpp"
 #include "ramfs.hpp"
 #include "thread.hpp"
@@ -121,6 +123,7 @@ class R9DS
         data_topic_(LibXR::Topic::CreateTopic<Data>(data_topic_name)),
         rc_topic_(LibXR::Topic::CreateTopic<State>(rc_state_topic_name, nullptr, true)),
         uart_(std::addressof(uart)),
+        sync_read_(LibXR::MakeSync(uart_->Read, std::chrono::milliseconds{10})),
         cmd_file_(LibXR::RamFS::CreateFile("r9ds", CommandFunc, this))
   {
     ramfs.Add(cmd_file_);
@@ -366,7 +369,6 @@ class R9DS
 
   static void ThreadFunc(R9DS* r9ds)
   {
-    LibXR::Semaphore read_sem;
     uint8_t byte = 0;
     r9ds->freq_window_start_ms_ =
         static_cast<uint32_t>(LibXR::Timebase::GetMilliseconds());
@@ -374,8 +376,7 @@ class R9DS
 
     while (true)
     {
-      LibXR::ReadOperation op(read_sem, 10);
-      auto ans = r9ds->uart_->Read({&byte, 1}, op);
+      auto ans = r9ds->sync_read_(LibXR::RawData{&byte, 1});
       if (ans == LibXR::ErrorCode::OK)
       {
         (void)r9ds->ParseByte(byte);
@@ -464,6 +465,7 @@ class R9DS
   LibXR::Topic data_topic_;
   LibXR::Topic rc_topic_;
   LibXR::UART* uart_;
+  LibXR::SyncTimed<&LibXR::UART::Read> sync_read_;
   LibXR::RamFS::File cmd_file_;
   LibXR::Thread thread_;
 };
